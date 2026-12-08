@@ -142,10 +142,11 @@ generate a tag. This operation will be performed ***synchronously***. It is
 recommended to always supply a value to this method to avoid this operation.
 
 All incoming requests to paths affected by this plugin will be inspected for
-the `if-none-match` header. If the header is present, the value will be used
-to lookup the tag within the cache associated with this plugin. If the tag is
-found, then the response will end with a 304 status code sent to
-the client.
+the `if-none-match` header. If the header is present, its entity tags will be
+looked up for the same request URL within the cache associated with this
+plugin. If a tag is found, GET and HEAD requests will end with a 304 status
+code; other methods will end with a 412 status code. In either case, the route
+handler will not run.
 
 Tags will be cached according to the second parameter. If the second parameter
 is supplied, and it is an integer, then it will be used as the time to cache
