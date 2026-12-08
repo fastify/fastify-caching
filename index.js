@@ -26,23 +26,59 @@ function etag (value, lifetime) {
   return this
 }
 
-function cachingLoadByEtag (req, res, next) {
-  if (!req.headers['if-none-match']) return next()
-  const etag = req.headers['if-none-match']
-  this.cache.get({ id: etag, segment: this.cacheSegment }, (err, cached) => {
-    if (err) return next(err)
-    if (cached?.item) {
-      return res.status(304).send()
-    }
-    next()
-  })
+// Entity tags are scoped to the effective request URI (RFC 9110, section 8.8.3):
+// the same tag value sent by one URL must not match another URL, so the URL is
+// part of the cache key.
+function etagCacheId (url, etag) {
+  return JSON.stringify([url, etag])
 }
 
-function cachingStoreByEtag (_req, res, payload, next) {
+// Parses an If-None-Match header into its entity tags. Tags are weakly
+// compared (RFC 9110, section 8.8.3.2), so a `W/` prefix is dropped. Commas
+// inside a quoted opaque string do not start a new tag.
+function parseEtagHeader (header) {
+  const tags = []
+  let current = ''
+  let inQuotes = false
+  for (const char of header) {
+    if (char === '"') inQuotes = !inQuotes
+    if (char === ',' && !inQuotes) {
+      tags.push(current)
+      current = ''
+    } else {
+      current += char
+    }
+  }
+  tags.push(current)
+  return tags
+    .map((tag) => tag.trim().replace(/^W\//, ''))
+    .filter((tag) => tag.length > 0)
+}
+
+function cachingLoadByEtag (req, res, next) {
+  if (!req.headers['if-none-match']) return next()
+  const tags = parseEtagHeader(req.headers['if-none-match'])
+  const checkTag = (index) => {
+    if (index >= tags.length) return next()
+    this.cache.get({ id: etagCacheId(req.url, tags[index]), segment: this.cacheSegment }, (err, cached) => {
+      if (err) return next(err)
+      if (cached?.item) {
+        // The condition is false, so GET and HEAD requests are answered
+        // with 304 and every other method with 412 (RFC 9110, section 13.1.2)
+        const statusCode = (req.method === 'GET' || req.method === 'HEAD') ? 304 : 412
+        return res.status(statusCode).send()
+      }
+      checkTag(index + 1)
+    })
+  }
+  checkTag(0)
+}
+
+function cachingStoreByEtag (req, res, payload, next) {
   const etag = res.getHeader('etag')
   if (!etag || !res._etagLife) return next()
   this.cache.set(
-    { id: etag, segment: this.cacheSegment },
+    { id: etagCacheId(req.url, String(etag).replace(/^W\//, '')), segment: this.cacheSegment },
     true,
     res._etagLife,
     (err) => next(err, payload)
