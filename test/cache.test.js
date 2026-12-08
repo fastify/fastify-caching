@@ -402,6 +402,32 @@ test('if-none-match with multiple tags matches any of them', async (t) => {
   t.assert.strictEqual(quoted.statusCode, 304)
 })
 
+test('long if-none-match tag lists do not overflow the call stack', async (t) => {
+  t.plan(2)
+
+  const fastify = Fastify()
+  await fastify.register(plugin)
+
+  let ran = 0
+  fastify.get('/one', (_req, reply) => {
+    ran++
+    reply.etag('"current"').send({ hello: 'world' })
+  })
+
+  await fastify.ready()
+
+  await fastify.inject({ method: 'GET', path: '/one' })
+  ran = 0
+
+  const response = await fastify.inject({
+    method: 'GET',
+    path: '/one',
+    headers: { 'if-none-match': Array.from({ length: 4000 }, () => '""').join(',') }
+  })
+  t.assert.strictEqual(response.statusCode, 200)
+  t.assert.strictEqual(ran, 1)
+})
+
 test('weak tags match strongly, as if-none-match compares weakly', async (t) => {
   t.plan(2)
 
