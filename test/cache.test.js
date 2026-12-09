@@ -185,6 +185,90 @@ test('etags get stored in cache', async (t) => {
   t.assert.strictEqual(response.statusCode, 304)
 })
 
+test('a cached etag only matches the URL that stored it', async (t) => {
+  const fastify = Fastify()
+  t.after(() => fastify.close())
+  await fastify.register(plugin)
+
+  fastify.get('/pages/:id', (req, reply) => {
+    const { id } = req.params
+    const view = req.query.view || 'default'
+    reply.etag(`"${id}-${view}"`).send({ id, view })
+  })
+  fastify.post('/pages/2', () => ({ posted: true }))
+
+  const first = await fastify.inject('/pages/1')
+  t.assert.strictEqual(first.statusCode, 200)
+  const headers = { 'if-none-match': first.headers.etag }
+
+  const otherPage = await fastify.inject({ url: '/pages/2', headers })
+  t.assert.strictEqual(otherPage.statusCode, 200)
+  t.assert.deepStrictEqual(otherPage.json(), { id: '2', view: 'default' })
+
+  const otherView = await fastify.inject({ url: '/pages/1?view=full', headers })
+  t.assert.strictEqual(otherView.statusCode, 200)
+  t.assert.deepStrictEqual(otherView.json(), { id: '1', view: 'full' })
+
+  const post = await fastify.inject({ method: 'POST', url: '/pages/2', headers })
+  t.assert.strictEqual(post.statusCode, 200)
+  t.assert.deepStrictEqual(post.json(), { posted: true })
+})
+
+test('a cached etag does not match the same path on another host', async (t) => {
+  const fastify = Fastify()
+  t.after(() => fastify.close())
+  await fastify.register(plugin)
+
+  fastify.get('/', { constraints: { host: 'one.example' } }, (_req, reply) => {
+    reply.etag('"one"').send({ host: 'one' })
+  })
+  fastify.get('/', { constraints: { host: 'two.example' } }, (_req, reply) => {
+    reply.etag('"two"').send({ host: 'two' })
+  })
+
+  const first = await fastify.inject({ url: '/', headers: { host: 'one.example' } })
+  t.assert.strictEqual(first.statusCode, 200)
+
+  const response = await fastify.inject({
+    url: '/',
+    headers: { host: 'two.example', 'if-none-match': first.headers.etag }
+  })
+  t.assert.strictEqual(response.statusCode, 200)
+  t.assert.deepStrictEqual(response.json(), { host: 'two' })
+})
+
+test('a same-URL etag match returns 304 for GET and HEAD and 412 for POST', async (t) => {
+  const fastify = Fastify()
+  t.after(() => fastify.close())
+  await fastify.register(plugin)
+
+  fastify.get('/page', (_req, reply) => reply.etag('"v1"').send({ page: 1 }))
+  const post = t.mock.fn(() => ({ posted: true }))
+  fastify.post('/page', post)
+
+  const first = await fastify.inject('/page')
+  t.assert.strictEqual(first.statusCode, 200)
+  const headers = { 'if-none-match': first.headers.etag }
+
+  const get = await fastify.inject({ url: '/page', headers })
+  t.assert.strictEqual(get.statusCode, 304)
+
+  const head = await fastify.inject({ method: 'HEAD', url: '/page', headers })
+  t.assert.strictEqual(head.statusCode, 304)
+
+  const blocked = await fastify.inject({ method: 'POST', url: '/page', headers })
+  t.assert.strictEqual(blocked.statusCode, 412)
+  t.assert.strictEqual(post.mock.callCount(), 0)
+
+  const allowed = await fastify.inject({
+    method: 'POST',
+    url: '/page',
+    headers: { 'if-none-match': '"other"' }
+  })
+  t.assert.strictEqual(allowed.statusCode, 200)
+  t.assert.strictEqual(post.mock.callCount(), 1)
+})
+
 test('etag cache life is customizable', async (t) => {
   t.plan(4)
 
