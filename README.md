@@ -141,17 +141,14 @@ If a tag string is not supplied then [uid-safe][uid-safe] will be used to
 generate a tag. This operation will be performed ***synchronously***. It is
 recommended to always supply a value to this method to avoid this operation.
 
-All incoming requests to paths affected by this plugin will be inspected for
-the `if-none-match` header. If the header is present, the value will be used
-to lookup the tag within the cache associated with this plugin. If the tag is
-found, then the response will end with a 304 status code sent to
-the client.
+When an incoming request includes `If-None-Match`, the plugin looks up the
+exact header value for that request URL, including its scheme, host, path, and
+query string. A cached match ends the request with `304 Not Modified` for
+`GET` and `HEAD`, or `412 Precondition Failed` for other methods. On a cache
+miss, the request continues normally.
 
-Tags will be cached according to the second parameter. If the second parameter
-is supplied, and it is an integer, then it will be used as the time to cache
-the etag for generating 304 responses. The time must be specified in
-milliseconds. The default lifetime, when the parameter is not specified, is
-`3600000`.
+The second parameter sets how long the tag is cached. It must be an integer
+in milliseconds and defaults to `3600000`.
 
 [uid-safe]: https://www.npmjs.com/package/uid-safe
 

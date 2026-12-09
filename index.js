@@ -26,23 +26,27 @@ function etag (value, lifetime) {
   return this
 }
 
+function etagCacheId (req, etag) {
+  return JSON.stringify([req.protocol, req.host, req.url, String(etag)])
+}
+
 function cachingLoadByEtag (req, res, next) {
-  if (!req.headers['if-none-match']) return next()
   const etag = req.headers['if-none-match']
-  this.cache.get({ id: etag, segment: this.cacheSegment }, (err, cached) => {
+  if (!etag) return next()
+  this.cache.get({ id: etagCacheId(req, etag), segment: this.cacheSegment }, (err, cached) => {
     if (err) return next(err)
     if (cached?.item) {
-      return res.status(304).send()
+      return res.status(req.method === 'GET' || req.method === 'HEAD' ? 304 : 412).send()
     }
     next()
   })
 }
 
-function cachingStoreByEtag (_req, res, payload, next) {
+function cachingStoreByEtag (req, res, payload, next) {
   const etag = res.getHeader('etag')
   if (!etag || !res._etagLife) return next()
   this.cache.set(
-    { id: etag, segment: this.cacheSegment },
+    { id: etagCacheId(req, etag), segment: this.cacheSegment },
     true,
     res._etagLife,
     (err) => next(err, payload)
