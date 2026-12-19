@@ -102,7 +102,7 @@ function fastifyCaching (instance, options, next) {
 }
 
 module.exports = fp(fastifyCaching, {
-  fastify: '5.x',
+  fastify: '6.x',
   name: '@fastify/caching'
 })
 module.exports.default = fastifyCaching

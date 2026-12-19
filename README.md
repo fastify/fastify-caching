@@ -29,7 +29,8 @@ npm i @fastify/caching
 ### Compatibility
 | Plugin version | Fastify version |
 | ---------------|-----------------|
-| `>=9.x`        | `^5.x`          |
+| `>=10.x`       | `^6.x`          |
+| `^9.x`         | `^5.x`          |
 | `^8.x`         | `^4.x`          |
 | `>=6.x <8.x`   | `^3.x`          |
 | `>=4.x <6.x`   | `^2.x`          |
