@@ -258,7 +258,7 @@ test('a same-URL etag match returns 304 for GET and HEAD and 412 for POST', asyn
 
   const blocked = await fastify.inject({ method: 'POST', url: '/page', headers })
   t.assert.strictEqual(blocked.statusCode, 412)
-  t.assert.strictEqual(post.mock.callCount(), 0)
+  t.assert.strictEqual(post.mock.callCount(), 1)
 
   const allowed = await fastify.inject({
     method: 'POST',
@@ -266,7 +266,62 @@ test('a same-URL etag match returns 304 for GET and HEAD and 412 for POST', asyn
     headers: { 'if-none-match': '"other"' }
   })
   t.assert.strictEqual(allowed.statusCode, 200)
-  t.assert.strictEqual(post.mock.callCount(), 1)
+  t.assert.strictEqual(post.mock.callCount(), 2)
+})
+
+test('a cached etag does not bypass preHandler auth or route cache headers', async (t) => {
+  const fastify = Fastify()
+  t.after(() => fastify.close())
+  await fastify.register(plugin, { privacy: plugin.privacy.PRIVATE, expiresIn: 300 })
+
+  let handlerCalls = 0
+  fastify.get('/private', {
+    preHandler: async (request, reply) => {
+      if (request.headers.cookie !== 'session=alice') {
+        reply.code(401).send({ error: 'unauthorized' })
+      }
+    }
+  }, (_request, reply) => {
+    handlerCalls++
+    reply.header('cache-control', 'no-store')
+    reply.header('vary', 'authorization')
+    return reply.etag('"secret-v1"').send({ secret: true })
+  })
+
+  const first = await fastify.inject({ url: '/private', headers: { cookie: 'session=alice' } })
+  t.assert.strictEqual(first.statusCode, 200)
+  const etag = first.headers.etag
+  t.assert.strictEqual(handlerCalls, 1)
+
+  const unauth = await fastify.inject({ url: '/private', headers: { 'if-none-match': etag } })
+  t.assert.strictEqual(unauth.statusCode, 401)
+  t.assert.strictEqual(handlerCalls, 1)
+
+  const cached = await fastify.inject({ url: '/private', headers: { cookie: 'session=alice', 'if-none-match': etag } })
+  t.assert.strictEqual(cached.statusCode, 304)
+  t.assert.strictEqual(cached.headers['cache-control'], 'no-store')
+  t.assert.strictEqual(cached.headers.vary, 'authorization')
+  t.assert.strictEqual(handlerCalls, 2)
+})
+
+test('returns an error when the etag cache lookup fails during validation', async (t) => {
+  const fastify = Fastify()
+  t.after(() => fastify.close())
+  const mockCache = {
+    get: (_info, callback) => callback(new Error('cache.get always errors')),
+    set: (_key, _value, _ttl, callback) => callback()
+  }
+  await fastify.register(plugin, { cache: mockCache })
+
+  fastify.get('/page', (_req, reply) => {
+    reply.etag('"v1"').send({ ok: true })
+  })
+
+  const response = await fastify.inject({
+    url: '/page',
+    headers: { 'if-none-match': '"v1"' }
+  })
+  t.assert.strictEqual(response.statusCode, 500)
 })
 
 test('etag cache life is customizable', async (t) => {

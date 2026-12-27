@@ -30,15 +30,22 @@ function etagCacheId (req, etag) {
   return JSON.stringify([req.protocol, req.host, req.url, String(etag)])
 }
 
-function cachingLoadByEtag (req, res, next) {
+function cachingValidateByEtag (req, res, payload, next) {
   const etag = req.headers['if-none-match']
-  if (!etag) return next()
+  if (!etag) return next(null, payload)
+  // Validate the ETag after the route (including authentication hooks and
+  // handler) has produced a successful response, so a cached ETag cannot
+  // short-circuit before authorization or set stale route cache headers.
+  if (res.statusCode < 200 || res.statusCode >= 300) {
+    return next(null, payload)
+  }
   this.cache.get({ id: etagCacheId(req, etag), segment: this.cacheSegment }, (err, cached) => {
     if (err) return next(err)
     if (cached?.item) {
-      return res.status(req.method === 'GET' || req.method === 'HEAD' ? 304 : 412).send()
+      res.status(req.method === 'GET' || req.method === 'HEAD' ? 304 : 412)
+      return next(null, '')
     }
-    next()
+    next(null, payload)
   })
 }
 
@@ -62,6 +69,10 @@ function fastifyCaching (instance, options, next) {
   }
 
   if (!_options.cache) _options.cache = abstractCache()
+
+  // Register validation before the privacy hook so a 304/412 status is already
+  // set when the default Cache-Control header is applied.
+  instance.addHook('onSend', cachingValidateByEtag)
 
   if (_options.privacy) {
     // https://datatracker.ietf.org/doc/html/rfc2616#section-14.9.4
@@ -94,7 +105,6 @@ function fastifyCaching (instance, options, next) {
   instance.decorate('etagMaxLife', _options.etagMaxLife)
   instance.decorateReply('etag', etag)
   instance.decorateReply('expires', cachingExpires)
-  instance.addHook('onRequest', cachingLoadByEtag)
   instance.addHook('onSend', cachingStoreByEtag)
 
   instance[Symbol.for('fastify-caching.registered')] = true
